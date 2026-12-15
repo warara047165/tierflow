@@ -1,0 +1,1802 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TierFlow — Spotify プレイリスト Tier仕分けアプリ</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --bg-base: #0d1015;
+      --bg-surface: #161b22;
+      --bg-elevated: #1f2630;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --accent-spotify: #1db954;
+    }
+    html, body {
+      background-color: var(--bg-base);
+      color: #f3f4f6;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    .safe-bottom {
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+    .tier-btn {
+      transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    }
+    .tier-btn:active {
+      transform: scale(0.95);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col overflow-x-hidden selection:bg-emerald-500/30">
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-[#0d1015]/95 backdrop-blur-md border-b border-white/10">
+    <div class="max-w-5xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="layers" class="w-4 h-4 text-emerald-400"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight text-white truncate">TierFlow</h1>
+            <span id="playlistBadge" class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-gray-300 truncate max-w-[200px]">サンプルプレイリスト</span>
+          </div>
+          <p id="headerProgressText" class="text-[11px] text-gray-400 truncate">仕分け済み 0 / 0曲</p>
+        </div>
+      </div>
+
+      <!-- Desktop Nav -->
+      <nav class="hidden md:flex items-center bg-[#161b22] p-1 rounded-xl border border-white/10" aria-label="メインナビゲーション">
+        <button data-tab="focus" class="nav-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5">
+          <i data-lucide="headphones" class="w-3.5 h-3.5"></i>1曲ずつ仕分け
+        </button>
+        <button data-tab="search" class="nav-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5">
+          <i data-lucide="search" class="w-3.5 h-3.5"></i>検索・一覧
+        </button>
+        <button data-tab="board" class="nav-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5">
+          <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>Tier表・出力
+        </button>
+      </nav>
+
+      <!-- Header Actions -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="openImportModalBtn" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs flex items-center gap-1.5 transition-colors">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+          <span>CSV読込</span>
+        </button>
+        <button id="openSettingsModalBtn" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 transition-colors" title="設定・データ管理" aria-label="設定・データ管理">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Progress bar -->
+    <div class="w-full h-1 bg-white/5">
+      <div id="topProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 py-4 pb-24 md:pb-8">
+
+    <!-- Sample Banner -->
+    <div id="sampleBanner" class="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-3 text-xs text-emerald-200">
+      <div class="flex items-center gap-2 min-w-0">
+        <i data-lucide="sparkles" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+        <p class="leading-snug">現在はサンプル曲を表示中です。Exportify等で書き出したCSVを読み込むと、全曲が「未分類」に入り仕分けを始められます。</p>
+      </div>
+      <button id="bannerImportBtn" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-semibold transition-colors">読み込む</button>
+    </div>
+
+    <!-- ==================== TAB 1: FOCUS / LISTENING MODE ==================== -->
+    <section id="view-focus" class="space-y-4">
+      <!-- Quick Jump Search -->
+      <div class="relative">
+        <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <input
+          id="focusQuickSearch"
+          type="text"
+          autocomplete="off"
+          placeholder="今聴いている曲を検索してすぐ呼び出す（曲名・アーティスト・アルバム）"
+          class="w-full bg-[#161b22] border border-white/10 focus:border-emerald-500/60 focus:outline-none rounded-xl pl-10 pr-9 py-2.5 text-sm text-white placeholder-gray-500 transition-colors"
+        />
+        <button id="clearFocusSearchBtn" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white" aria-label="検索をクリア">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Quick Search Dropdown -->
+        <div id="focusSearchDropdown" class="hidden absolute left-0 right-0 top-full mt-1.5 bg-[#1a2029] border border-white/15 rounded-xl shadow-2xl z-20 max-h-72 overflow-y-auto divide-y divide-white/5"></div>
+      </div>
+
+      <!-- Focus Card -->
+      <div id="focusCardContainer" class="bg-[#161b22] border border-white/10 rounded-2xl p-4 sm:p-6 shadow-xl">
+        <!-- Empty / All Done State -->
+        <div id="focusEmptyState" class="hidden text-center py-10 space-y-3">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto">
+            <i data-lucide="check-circle-2" class="w-6 h-6 text-emerald-400"></i>
+          </div>
+          <h2 class="text-lg font-bold text-white">すべての曲の仕分けが完了しました！</h2>
+          <p class="text-xs sm:text-sm text-gray-400">「Tier表・出力」タブで結果の確認やPNG画像・CSVの書き出しができます。</p>
+          <div class="flex flex-wrap justify-center gap-2 pt-2">
+            <button id="goToBoardFromEmptyBtn" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs">Tier表を見る</button>
+            <button id="reviewAllFromEmptyBtn" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs">全曲から選んで見直す</button>
+          </div>
+        </div>
+
+        <!-- Active Track Content -->
+        <div id="focusActiveState" class="space-y-4">
+          <!-- Top Meta Row -->
+          <div class="flex items-center justify-between gap-2 text-xs text-gray-400">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="focusTrackIndex" class="font-mono px-2 py-0.5 rounded-md bg-white/5 text-gray-300 shrink-0">#1</span>
+              <span id="focusCurrentTierBadge" class="px-2 py-0.5 rounded-md font-semibold text-[11px] bg-gray-700 text-gray-200 shrink-0">未分類</span>
+              <span id="focusQueueModeLabel" class="truncate text-gray-400">未分類キュー</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button id="focusPrevBtn" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 transition-colors" title="前の曲 (←)" aria-label="前の曲">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <button id="focusRandomBtn" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 transition-colors" title="未分類からランダム" aria-label="ランダム選択">
+                <i data-lucide="shuffle" class="w-4 h-4"></i>
+              </button>
+              <button id="focusNextBtn" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 transition-colors" title="次の曲 (→)" aria-label="次の曲">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Track Info -->
+          <div class="flex items-start gap-3.5 sm:gap-4">
+            <div id="focusArtworkWrap" class="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-gradient-to-br from-emerald-500/20 to-slate-800 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+              <img id="focusArtworkImg" src="" alt="" class="hidden w-full h-full object-cover" />
+              <i id="focusArtworkFallback" data-lucide="music" class="w-7 h-7 text-emerald-400/80"></i>
+            </div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <h2 id="focusTrackTitle" class="text-lg sm:text-2xl font-bold text-white leading-tight break-words">Track Title</h2>
+              <p id="focusTrackArtist" class="text-sm sm:text-base text-emerald-300/90 font-medium truncate">Artist Name</p>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 pt-0.5">
+                <span id="focusTrackAlbum" class="truncate max-w-[220px] sm:max-w-[340px]">Album Name</span>
+                <span id="focusTrackYear" class="font-mono text-gray-500"></span>
+                <span id="focusTrackDuration" class="font-mono text-gray-500"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Playback & Listening Actions -->
+          <div class="flex flex-wrap items-center gap-2">
+            <a id="focusSpotifyLink" href="#" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-[#1db954] hover:bg-[#1ed760] text-black font-bold text-xs flex items-center gap-1.5 transition-colors">
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+              <span>Spotifyで開く</span>
+            </a>
+            <button id="toggleEmbedBtn" class="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-gray-200 font-semibold text-xs flex items-center gap-1.5 transition-colors">
+              <i data-lucide="play-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
+              <span id="toggleEmbedLabel">埋め込みプレイヤー表示</span>
+            </button>
+            <button id="undoActionBtn" class="ml-auto px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 font-medium text-xs flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:pointer-events-none" disabled>
+              <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+              <span>元に戻す</span>
+            </button>
+          </div>
+
+          <!-- Collapsible Spotify Embed -->
+          <div id="focusEmbedContainer" class="hidden rounded-xl overflow-hidden bg-black/40 border border-white/10">
+            <iframe id="focusEmbedIframe" style="border-radius:12px" src="" width="100%" height="80" frameBorder="0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
+          </div>
+
+          <!-- Memo Input -->
+          <div>
+            <input
+              id="focusMemoInput"
+              type="text"
+              placeholder="ひとことメモ（任意：ベースライン最高、夜聴きたい等）"
+              class="w-full bg-[#0d1015]/80 border border-white/10 focus:border-white/25 focus:outline-none rounded-xl px-3.5 py-2 text-xs text-gray-200 placeholder-gray-500"
+            />
+          </div>
+
+          <!-- Tier Action Buttons -->
+          <div class="pt-1">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">タップしてTierへ振り分け</span>
+              <span class="hidden sm:inline text-[11px] text-gray-500">キーボード: 1〜5 または S/A/B/C/D</span>
+            </div>
+            <div id="focusTierButtons" class="grid grid-cols-5 gap-2"></div>
+            <div class="grid grid-cols-2 gap-2 mt-2">
+              <button id="focusSkipBtn" class="py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+                <i data-lucide="skip-forward" class="w-3.5 h-3.5"></i>保留して次へ
+              </button>
+              <button id="focusUnclassifyBtn" class="py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>未分類に戻す
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Next Up Unclassified Queue -->
+      <div class="bg-[#161b22] border border-white/10 rounded-2xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="text-xs sm:text-sm font-bold text-white">未分類キュー</h3>
+            <span id="unclassifiedCountPill" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-gray-300">0曲</span>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] text-gray-400">
+            <span>タップで上のカードに表示</span>
+          </div>
+        </div>
+        <div id="focusQueueList" class="divide-y divide-white/5 max-h-80 overflow-y-auto"></div>
+        <div id="focusQueueLoadMoreWrap" class="hidden p-2.5 text-center border-t border-white/5">
+          <button id="focusQueueLoadMoreBtn" class="px-4 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-300 font-medium">さらに表示</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SEARCH & BULK TRIAGE ==================== -->
+    <section id="view-search" class="hidden space-y-3">
+      <div class="bg-[#161b22] border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <!-- Search Input + Sort -->
+        <div class="flex flex-col sm:flex-row gap-2">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input
+              id="librarySearchInput"
+              type="text"
+              autocomplete="off"
+              placeholder="曲名・アーティスト・アルバム・年・メモで絞り込み（スペース区切りAND検索）"
+              class="w-full bg-[#0d1015] border border-white/10 focus:border-emerald-500/60 focus:outline-none rounded-xl pl-10 pr-9 py-2.5 text-sm text-white placeholder-gray-500"
+            />
+            <button id="clearLibrarySearchBtn" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white" aria-label="検索をクリア">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <select id="librarySortSelect" class="bg-[#0d1015] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-gray-200 focus:outline-none focus:border-emerald-500/60">
+            <option value="order">プレイリスト順</option>
+            <option value="title">曲名順 (A-Z)</option>
+            <option value="artist">アーティスト順 (A-Z)</option>
+            <option value="year_desc">リリース年 (新→古)</option>
+            <option value="year_asc">リリース年 (古→新)</option>
+            <option value="tier">Tier順 (S→未分類)</option>
+          </select>
+        </div>
+
+        <!-- Tier Filter Chips -->
+        <div id="libraryFilterChips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+        <!-- Result Count -->
+        <div class="flex items-center justify-between text-xs text-gray-400 pt-0.5">
+          <span id="libraryResultCount">0件</span>
+          <span class="text-[11px] text-gray-500">右のボタンで直接Tier変更可能</span>
+        </div>
+      </div>
+
+      <!-- Track List -->
+      <div class="bg-[#161b22] border border-white/10 rounded-2xl overflow-hidden">
+        <div id="libraryTrackList" class="divide-y divide-white/5"></div>
+        <div id="libraryLoadMoreWrap" class="hidden p-3 text-center border-t border-white/5">
+          <button id="libraryLoadMoreBtn" class="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white">さらに60件表示</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: TIER BOARD & EXPORT ==================== -->
+    <section id="view-board" class="hidden space-y-4">
+      <!-- Export Toolbar -->
+      <div class="bg-[#161b22] border border-white/10 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <h2 class="text-sm sm:text-base font-bold text-white">Tierリスト一覧・書き出し</h2>
+          <p id="boardSummaryText" class="text-xs text-gray-400">各曲をタップするとTier変更やメモ編集ができます</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="exportPngBtn" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs flex items-center gap-1.5 transition-colors">
+            <i data-lucide="image" class="w-3.5 h-3.5"></i>PNG画像保存
+          </button>
+          <button id="exportCsvBtn" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>CSV出力
+          </button>
+          <button id="copyTextBtn" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>テキストコピー
+          </button>
+        </div>
+      </div>
+
+      <!-- Tier Rows -->
+      <div id="tierBoardContainer" class="space-y-2.5"></div>
+    </section>
+
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0d1015]/95 backdrop-blur-md border-t border-white/10 safe-bottom" aria-label="モバイルナビゲーション">
+    <div class="grid grid-cols-3 h-14 max-w-lg mx-auto">
+      <button data-tab="focus" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold">
+        <i data-lucide="headphones" class="w-5 h-5"></i>
+        <span>仕分け</span>
+      </button>
+      <button data-tab="search" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold">
+        <i data-lucide="search" class="w-5 h-5"></i>
+        <span>検索・一覧</span>
+      </button>
+      <button data-tab="board" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold">
+        <i data-lucide="layout-grid" class="w-5 h-5"></i>
+        <span>Tier表</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MODAL: IMPORT CSV / JSON ==================== -->
+  <div id="importModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-[#161b22] border border-white/15 w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">プレイリストCSV / バックアップ読込</h3>
+        <button data-close-modal="importModal" class="p-1.5 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white" aria-label="閉じる">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <p class="text-xs text-gray-400 leading-relaxed">
+        <strong>Exportify</strong> で出力したSpotifyプレイリストCSV（<code class="text-emerald-300">Track Name</code>, <code class="text-emerald-300">Artist Name(s)</code>, <code class="text-emerald-300">Track URI</code> など）をそのまま読み込めます。Tier列が含まれていない曲はすべて<strong>「未分類」</strong>に振り分けられます。
+      </p>
+
+      <!-- Import Mode -->
+      <div class="grid grid-cols-2 gap-2">
+        <label class="cursor-pointer">
+          <input type="radio" name="importMode" value="replace" checked class="peer sr-only" />
+          <div class="p-2.5 rounded-xl border border-white/10 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 text-center transition-colors">
+            <div class="text-xs font-bold text-white">新規置き換え</div>
+            <div class="text-[11px] text-gray-400 mt-0.5">現在のリストを入れ替え</div>
+          </div>
+        </label>
+        <label class="cursor-pointer">
+          <input type="radio" name="importMode" value="merge" class="peer sr-only" />
+          <div class="p-2.5 rounded-xl border border-white/10 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 text-center transition-colors">
+            <div class="text-xs font-bold text-white">追加マージ</div>
+            <div class="text-[11px] text-gray-400 mt-0.5">新曲だけ未分類に追加</div>
+          </div>
+        </label>
+      </div>
+
+      <!-- Drop Zone -->
+      <div id="csvDropZone" class="border-2 border-dashed border-white/15 hover:border-emerald-500/50 rounded-2xl p-6 text-center space-y-2.5 transition-colors cursor-pointer bg-[#0d1015]/60">
+        <i data-lucide="file-up" class="w-8 h-8 text-emerald-400 mx-auto"></i>
+        <div class="text-sm font-semibold text-white">CSV / JSONファイルを選択</div>
+        <div class="text-xs text-gray-400">タップして「ファイル」から選択、またはここにドロップ</div>
+        <input id="csvFileInput" type="file" accept=".csv,.json,text/csv,application/json" class="hidden" />
+      </div>
+
+      <!-- Paste CSV option -->
+      <details class="bg-[#0d1015]/60 rounded-xl border border-white/10 p-3">
+        <summary class="text-xs font-semibold text-gray-300 cursor-pointer select-none">テキスト（CSVや曲名リスト）を直接貼り付けて登録</summary>
+        <div class="mt-2.5 space-y-2">
+          <textarea id="pasteCsvInput" rows="4" placeholder="Track Name,Artist Name(s)&#10;Song A,Artist 1&#10;Song B,Artist 2&#10;（または1行1曲のテキストでもOK）" class="w-full bg-[#161b22] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500/60"></textarea>
+          <button id="importPasteBtn" class="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs">貼り付けデータを読み込む</button>
+        </div>
+      </details>
+
+      <div id="importErrorMsg" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-lg p-2.5"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: TRACK DETAIL / EDIT ==================== -->
+  <div id="trackModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-[#161b22] border border-white/15 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h3 id="modalTrackTitle" class="text-base font-bold text-white break-words">Track Title</h3>
+          <p id="modalTrackMeta" class="text-xs text-gray-400 mt-0.5 truncate">Artist • Album</p>
+        </div>
+        <button data-close-modal="trackModal" class="p-1.5 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white shrink-0" aria-label="閉じる">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-semibold text-gray-400 mb-1.5">Tierを変更</label>
+        <div id="modalTierButtons" class="grid grid-cols-6 gap-1.5"></div>
+      </div>
+
+      <div>
+        <label for="modalMemoInput" class="block text-[11px] font-semibold text-gray-400 mb-1.5">メモ</label>
+        <input id="modalMemoInput" type="text" placeholder="感想やキーワードを入力..." class="w-full bg-[#0d1015] border border-white/10 focus:border-emerald-500/60 focus:outline-none rounded-xl px-3 py-2 text-xs text-white" />
+      </div>
+
+      <div class="flex items-center gap-2 pt-1">
+        <a id="modalSpotifyLink" href="#" target="_blank" rel="noopener noreferrer" class="flex-1 py-2 rounded-xl bg-[#1db954] hover:bg-[#1ed760] text-black font-bold text-xs flex items-center justify-center gap-1.5">
+          <i data-lucide="external-link" class="w-3.5 h-3.5"></i>Spotifyで開く
+        </a>
+        <button id="modalJumpFocusBtn" class="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5">
+          <i data-lucide="headphones" class="w-3.5 h-3.5"></i>仕分け画面で開く
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SETTINGS & DATA ==================== -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-[#161b22] border border-white/15 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">設定・データ管理</h3>
+        <button data-close-modal="settingsModal" class="p-1.5 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white" aria-label="閉じる">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Playlist Name -->
+      <div>
+        <label for="playlistNameInput" class="block text-xs font-semibold text-gray-300 mb-1">プレイリスト名（PNG画像の見出しに使用）</label>
+        <input id="playlistNameInput" type="text" class="w-full bg-[#0d1015] border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500/60" />
+      </div>
+
+      <!-- Tier Sub-labels -->
+      <div class="space-y-2">
+        <div class="text-xs font-semibold text-gray-300">Tierの補足ラベル（任意）</div>
+        <div id="tierDescInputs" class="space-y-1.5"></div>
+      </div>
+
+      <!-- Backup & Reset -->
+      <div class="pt-2 border-t border-white/10 space-y-2">
+        <div class="text-xs font-semibold text-gray-300">バックアップ・初期化</div>
+        <button id="exportJsonBtn" class="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>JSONバックアップを保存（別端末への引き継ぎ用）
+        </button>
+        <button id="resetAllTiersBtn" class="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>全曲を「未分類」に戻す
+        </button>
+      </div>
+
+      <!-- Confirm Reset Area -->
+      <div id="resetConfirmBox" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-2">
+        <p class="text-xs text-rose-200">本当にすべてのTier割り当てをリセットして「未分類」に戻しますか？</p>
+        <div class="flex gap-2">
+          <button id="confirmResetBtn" class="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold">はい、戻す</button>
+          <button id="cancelResetBtn" class="flex-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-gray-200 text-xs font-semibold">キャンセル</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
+    <div class="bg-[#232b36] border border-white/15 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-2.5">
+      <span id="toastMessage">保存しました</span>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'tierflow_spotify_v1';
+      const TIER_CONFIG = [
+        { id: 'S', label: 'S', defaultDesc: '殿堂入り・最高', color: '#ff5e5b', bg: 'bg-[#ff5e5b]', text: 'text-white', softBg: 'bg-[#ff5e5b]/15', border: 'border-[#ff5e5b]/40', textColor: 'text-[#ff7b78]' },
+        { id: 'A', label: 'A', defaultDesc: 'かなり好き', color: '#ff9f1c', bg: 'bg-[#ff9f1c]', text: 'text-black', softBg: 'bg-[#ff9f1c]/15', border: 'border-[#ff9f1c]/40', textColor: 'text-[#ffb347]' },
+        { id: 'B', label: 'B', defaultDesc: '良い・安定', color: '#eab308', bg: 'bg-[#eab308]', text: 'text-black', softBg: 'bg-[#eab308]/15', border: 'border-[#eab308]/40', textColor: 'text-[#facc15]' },
+        { id: 'C', label: 'C', defaultDesc: '気分次第', color: '#2ec4b6', bg: 'bg-[#2ec4b6]', text: 'text-black', softBg: 'bg-[#2ec4b6]/15', border: 'border-[#2ec4b6]/40', textColor: 'text-[#4fd1c5]' },
+        { id: 'D', label: 'D', defaultDesc: '今回は見送り', color: '#60a5fa', bg: 'bg-[#60a5fa]', text: 'text-black', softBg: 'bg-[#60a5fa]/15', border: 'border-[#60a5fa]/40', textColor: 'text-[#93c5fd]' }
+      ];
+
+      const SAMPLE_TRACKS = [
+        { id: 'sample-1', order: 1, title: 'Chameleon', artist: 'Herbie Hancock', album: 'Head Hunters', year: '1973', durationMs: 941000, uri: '', imageUrl: '', tier: 'S', memo: 'グルーヴの教科書' },
+        { id: 'sample-2', order: 2, title: 'Music for Airports 1/1', artist: 'Brian Eno', album: 'Ambient 1: Music for Airports', year: '1978', durationMs: 1039000, uri: '', imageUrl: '', tier: 'A', memo: '作業中に最適' },
+        { id: 'sample-3', order: 3, title: 'Fast Car', artist: 'Tracy Chapman', album: 'Tracy Chapman', year: '1988', durationMs: 296000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-4', order: 4, title: 'Keep On Movin\'', artist: 'Soul II Soul', album: 'Club Classics Vol. One', year: '1989', durationMs: 360000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-5', order: 5, title: 'Space 1.8 (Space 1)', artist: 'Nala Sinephro', album: 'Space 1.8', year: '2021', durationMs: 247000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-6', order: 6, title: 'Last Goodbye', artist: 'Jeff Buckley', album: 'Grace', year: '1994', durationMs: 275000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-7', order: 7, title: 'When I\'m in Your Arms', artist: 'Cleo Sol', album: 'Rose in the Dark', year: '2020', durationMs: 325000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-8', order: 8, title: 'Green', artist: 'Hiroshi Yoshimura', album: 'Green', year: '1986', durationMs: 272000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-9', order: 9, title: 'Fake Plastic Trees', artist: 'Radiohead', album: 'The Bends', year: '1995', durationMs: 290000, uri: '', imageUrl: '', tier: null, memo: '' },
+        { id: 'sample-10', order: 10, title: 'What\'s Going On', artist: 'Marvin Gaye', album: 'What\'s Going On', year: '1971', durationMs: 233000, uri: '', imageUrl: '', tier: null, memo: '' }
+      ];
+
+      let state = {
+        playlistName: 'サンプルプレイリスト',
+        isSample: true,
+        tracks: [],
+        tierDescs: Object.fromEntries(TIER_CONFIG.map(t => [t.id, t.defaultDesc])),
+        activeTab: 'focus',
+        focusTrackId: null,
+        showEmbed: false,
+        focusQueueLimit: 40,
+        libraryFilter: 'ALL',
+        librarySearch: '',
+        librarySort: 'order',
+        libraryLimit: 60,
+        undoStack: [],
+        modalTrackId: null
+      };
+
+      let toastTimer = null;
+
+      // ==================== UTILITIES ====================
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatDuration(ms) {
+        const num = Number(ms);
+        if (!Number.isFinite(num) || num <= 0) return '';
+        const totalSec = Math.floor(num / 1000);
+        const min = Math.floor(totalSec / 60);
+        const sec = totalSec % 60;
+        return min + ':' + String(sec).padStart(2, '0');
+      }
+
+      function extractSpotifyTrackId(uri) {
+        if (!uri) return null;
+        const s = String(uri).trim();
+        const uriMatch = s.match(/spotify:track:([a-zA-Z0-9]{22})/);
+        if (uriMatch) return uriMatch[1];
+        const urlMatch = s.match(/open\.spotify\.com\/track\/([a-zA-Z0-9]{22})/);
+        if (urlMatch) return urlMatch[1];
+        return null;
+      }
+
+      function getSpotifyOpenUrl(track) {
+        const trackId = extractSpotifyTrackId(track.uri);
+        if (trackId) {
+          return 'https://open.spotify.com/track/' + trackId;
+        }
+        const q = encodeURIComponent((track.title + ' ' + track.artist).trim());
+        return 'https://open.spotify.com/search/' + q;
+      }
+
+      function getTierObj(tierId) {
+        return TIER_CONFIG.find(t => t.id === tierId) || null;
+      }
+
+      function showToast(msg) {
+        const toast = document.getElementById('toast');
+        const msgEl = document.getElementById('toastMessage');
+        msgEl.textContent = msg;
+        toast.classList.remove('opacity-0');
+        toast.classList.add('opacity-100');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove('opacity-100');
+          toast.classList.add('opacity-0');
+        }, 2000);
+      }
+
+      function saveState() {
+        try {
+          const payload = {
+            playlistName: state.playlistName,
+            isSample: state.isSample,
+            tracks: state.tracks,
+            tierDescs: state.tierDescs,
+            focusTrackId: state.focusTrackId
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (e) {
+          // Storage quota exceeded or blocked in sandbox; keep running in memory
+        }
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.tracks) && parsed.tracks.length > 0) {
+              state.playlistName = parsed.playlistName || 'マイプレイリスト';
+              state.isSample = Boolean(parsed.isSample);
+              state.tracks = parsed.tracks;
+              if (parsed.tierDescs) {
+                state.tierDescs = Object.assign({}, state.tierDescs, parsed.tierDescs);
+              }
+              state.focusTrackId = parsed.focusTrackId || null;
+              return;
+            }
+          }
+        } catch (e) {
+          // Ignore storage errors
+        }
+        state.tracks = SAMPLE_TRACKS.map(t => Object.assign({}, t));
+        state.isSample = true;
+        state.playlistName = 'サンプルプレイリスト';
+      }
+
+      // ==================== RFC 4180 CSV PARSER ====================
+      function parseCSV(text) {
+        const clean = text.replace(/^\uFEFF/, '');
+        const rows = [];
+        let row = [];
+        let field = '';
+        let inQuotes = false;
+
+        for (let i = 0; i < clean.length; i++) {
+          const ch = clean[i];
+          const next = clean[i + 1];
+          if (inQuotes) {
+            if (ch === '"' && next === '"') {
+              field += '"';
+              i++;
+            } else if (ch === '"') {
+              inQuotes = false;
+            } else {
+              field += ch;
+            }
+          } else {
+            if (ch === '"') {
+              inQuotes = true;
+            } else if (ch === ',') {
+              row.push(field);
+              field = '';
+            } else if (ch === '\r' && next === '\n') {
+              row.push(field);
+              rows.push(row);
+              row = [];
+              field = '';
+              i++;
+            } else if (ch === '\n' || ch === '\r') {
+              row.push(field);
+              rows.push(row);
+              row = [];
+              field = '';
+            } else {
+              field += ch;
+            }
+          }
+        }
+        if (field.length > 0 || row.length > 0) {
+          row.push(field);
+          rows.push(row);
+        }
+        return rows.filter(r => r.some(cell => cell.trim() !== ''));
+      }
+
+      function normalizeHeader(h) {
+        return String(h || '').trim().toLowerCase().replace(/[\s_()（）]/g, '');
+      }
+
+      function parseTracksFromText(text, fileName) {
+        const trimmed = text.trim();
+        if (!trimmed) throw new Error('ファイルが空です。');
+
+        // JSON backup support
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          const parsed = JSON.parse(trimmed);
+          const list = Array.isArray(parsed) ? parsed : parsed.tracks;
+          if (!Array.isArray(list) || list.length === 0) {
+            throw new Error('JSON内に有効な曲データが見つかりません。');
+          }
+          const tracks = list.map((t, idx) => ({
+            id: t.id || ('tr-' + Date.now() + '-' + idx),
+            order: idx + 1,
+            title: String(t.title || 'Untitled'),
+            artist: String(t.artist || ''),
+            album: String(t.album || ''),
+            year: String(t.year || ''),
+            durationMs: Number(t.durationMs) || 0,
+            uri: String(t.uri || ''),
+            imageUrl: String(t.imageUrl || ''),
+            tier: TIER_CONFIG.some(tc => tc.id === t.tier) ? t.tier : null,
+            memo: String(t.memo || '')
+          }));
+          return {
+            playlistName: (!Array.isArray(parsed) && parsed.playlistName) ? parsed.playlistName : (fileName ? fileName.replace(/\.(json|csv)$/i, '') : 'インポート済み'),
+            tracks,
+            tierDescs: (!Array.isArray(parsed) && parsed.tierDescs) ? parsed.tierDescs : null
+          };
+        }
+
+        const rows = parseCSV(trimmed);
+        if (rows.length === 0) throw new Error('有効な行が見つかりません。');
+
+        // Detect header row vs plain 1-track-per-line list
+        const firstRowNorm = rows[0].map(normalizeHeader);
+        const findCol = (aliases) => firstRowNorm.findIndex(h => aliases.includes(h));
+
+        const colTitle = findCol(['trackname', 'title', 'song', 'name', 'track', '曲名', 'タイトル']);
+        const colArtist = findCol(['artistnames', 'artistname', 'artist', 'artists', 'アーティスト', 'アーティスト名']);
+        const colAlbum = findCol(['albumname', 'album', 'アルバム', 'アルバム名']);
+        const colUri = findCol(['trackuri', 'spotifyuri', 'trackurl', 'url', 'uri', 'spotifyurl']);
+        const colImage = findCol(['albumimageurl', 'imageurl', 'artwork', 'cover']);
+        const colDate = findCol(['releasedate', 'albumreleasedate', 'year', 'リリース日', '年']);
+        const colDur = findCol(['durationms', 'trackdurationms', 'duration']);
+        const colTier = findCol(['tier', 'rank', 'ティア', 'ランク']);
+        const colMemo = findCol(['memo', 'note', 'notes', 'メモ']);
+
+        let dataRows = rows;
+        let hasHeader = colTitle !== -1 || colArtist !== -1 || colUri !== -1;
+
+        if (hasHeader) {
+          dataRows = rows.slice(1);
+        }
+
+        const tracks = [];
+        const baseTs = Date.now();
+        dataRows.forEach((r, idx) => {
+          let title = '';
+          let artist = '';
+          let album = '';
+          let uri = '';
+          let imageUrl = '';
+          let year = '';
+          let durationMs = 0;
+          let tier = null;
+          let memo = '';
+
+          if (hasHeader) {
+            title = colTitle !== -1 ? (r[colTitle] || '').trim() : '';
+            artist = colArtist !== -1 ? (r[colArtist] || '').trim().replace(/;/g, ', ') : '';
+            album = colAlbum !== -1 ? (r[colAlbum] || '').trim() : '';
+            uri = colUri !== -1 ? (r[colUri] || '').trim() : '';
+            imageUrl = colImage !== -1 ? (r[colImage] || '').trim() : '';
+            const rawDate = colDate !== -1 ? (r[colDate] || '').trim() : '';
+            const yearMatch = rawDate.match(/\d{4}/);
+            year = yearMatch ? yearMatch[0] : rawDate;
+            durationMs = colDur !== -1 ? Number(r[colDur]) || 0 : 0;
+            const rawTier = colTier !== -1 ? (r[colTier] || '').trim().toUpperCase() : '';
+            tier = TIER_CONFIG.some(tc => tc.id === rawTier) ? rawTier : null;
+            memo = colMemo !== -1 ? (r[colMemo] || '').trim() : '';
+          } else {
+            // Fallback: plain list or 2-column CSV without header
+            title = (r[0] || '').trim();
+            artist = (r[1] || '').trim();
+            album = (r[2] || '').trim();
+          }
+
+          if (!title && !uri) return;
+          tracks.push({
+            id: 'tr-' + baseTs + '-' + idx,
+            order: tracks.length + 1,
+            title: title || 'Untitled Track',
+            artist,
+            album,
+            year,
+            durationMs,
+            uri,
+            imageUrl,
+            tier,
+            memo
+          });
+        });
+
+        if (tracks.length === 0) {
+          throw new Error('曲データが見つかりませんでした。ExportifyのCSV形式か確認してください。');
+        }
+
+        return {
+          playlistName: fileName ? fileName.replace(/\.(csv|json)$/i, '') : 'インポート済みプレイリスト',
+          tracks,
+          tierDescs: null
+        };
+      }
+
+      // ==================== STATE MUTATIONS ====================
+      function getUnclassifiedTracks() {
+        return state.tracks.filter(t => !t.tier);
+      }
+
+      function ensureValidFocusTrack() {
+        const exists = state.tracks.some(t => t.id === state.focusTrackId);
+        if (!exists) {
+          const unclassified = getUnclassifiedTracks();
+          state.focusTrackId = unclassified.length > 0 ? unclassified[0].id : (state.tracks[0] ? state.tracks[0].id : null);
+        }
+      }
+
+      function setTrackTier(trackId, newTier, advanceFocus) {
+        const track = state.tracks.find(t => t.id === trackId);
+        if (!track) return;
+
+        const prevTier = track.tier;
+        const prevFocusId = state.focusTrackId;
+        state.undoStack.push({ trackId, prevTier, prevFocusId });
+        if (state.undoStack.length > 50) state.undoStack.shift();
+
+        track.tier = newTier;
+
+        if (advanceFocus) {
+          const unclassified = getUnclassifiedTracks();
+          if (unclassified.length > 0) {
+            // Find next unclassified track after current order
+            const nextAfter = unclassified.find(t => t.order > track.order);
+            state.focusTrackId = (nextAfter || unclassified[0]).id;
+          } else {
+            state.focusTrackId = null;
+          }
+        }
+
+        saveState();
+        renderAll();
+        showToast(newTier ? `「${track.title}」を Tier ${newTier} に振り分けました` : `「${track.title}」を未分類に戻しました`);
+      }
+
+      function undoLastAction() {
+        if (state.undoStack.length === 0) return;
+        const last = state.undoStack.pop();
+        const track = state.tracks.find(t => t.id === last.trackId);
+        if (track) {
+          track.tier = last.prevTier;
+          state.focusTrackId = last.prevFocusId || track.id;
+          saveState();
+          renderAll();
+          showToast('直前の操作を元に戻しました');
+        }
+      }
+
+      function moveFocusBy(delta) {
+        const unclassified = getUnclassifiedTracks();
+        const pool = unclassified.length > 0 ? unclassified : state.tracks;
+        if (pool.length === 0) return;
+        const idx = pool.findIndex(t => t.id === state.focusTrackId);
+        const nextIdx = idx === -1 ? 0 : (idx + delta + pool.length) % pool.length;
+        state.focusTrackId = pool[nextIdx].id;
+        saveState();
+        renderFocusView();
+      }
+
+      function pickRandomFocus() {
+        const unclassified = getUnclassifiedTracks();
+        const pool = unclassified.length > 0 ? unclassified : state.tracks;
+        if (pool.length <= 1) return;
+        const candidates = pool.filter(t => t.id !== state.focusTrackId);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        state.focusTrackId = pick.id;
+        saveState();
+        renderFocusView();
+      }
+
+      function applyImportedData(result, mode) {
+        if (mode === 'merge' && !state.isSample && state.tracks.length > 0) {
+          const existingKeys = new Set(
+            state.tracks.map(t => t.uri ? t.uri : (t.title.toLowerCase() + '||' + t.artist.toLowerCase()))
+          );
+          let addedCount = 0;
+          result.tracks.forEach(t => {
+            const key = t.uri ? t.uri : (t.title.toLowerCase() + '||' + t.artist.toLowerCase());
+            if (!existingKeys.has(key)) {
+              t.order = state.tracks.length + 1;
+              state.tracks.push(t);
+              existingKeys.add(key);
+              addedCount++;
+            }
+          });
+          showToast(`${addedCount}曲の新曲を「未分類」に追加しました`);
+        } else {
+          state.tracks = result.tracks;
+          state.playlistName = result.playlistName;
+          state.isSample = false;
+          if (result.tierDescs) {
+            state.tierDescs = Object.assign({}, state.tierDescs, result.tierDescs);
+          }
+          state.undoStack = [];
+          const firstUnclassified = getUnclassifiedTracks()[0];
+          state.focusTrackId = firstUnclassified ? firstUnclassified.id : (state.tracks[0] ? state.tracks[0].id : null);
+          showToast(`${state.tracks.length}曲を読み込みました`);
+        }
+        state.focusQueueLimit = 40;
+        state.libraryLimit = 60;
+        saveState();
+        renderAll();
+      }
+
+      // ==================== RENDERING ====================
+      function renderHeader() {
+        const total = state.tracks.length;
+        const classified = state.tracks.filter(t => Boolean(t.tier)).length;
+        const pct = total > 0 ? Math.round((classified / total) * 100) : 0;
+
+        document.getElementById('playlistBadge').textContent = state.playlistName;
+        document.getElementById('headerProgressText').textContent = `仕分け済み ${classified} / ${total}曲 (${pct}%)`;
+        document.getElementById('topProgressBar').style.width = pct + '%';
+        document.getElementById('sampleBanner').classList.toggle('hidden', !state.isSample);
+
+        // Update nav buttons
+        document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+          const active = btn.dataset.tab === state.activeTab;
+          btn.classList.toggle('bg-emerald-500', active);
+          btn.classList.toggle('text-black', active);
+          btn.classList.toggle('text-gray-400', !active);
+          btn.classList.toggle('hover:text-white', !active);
+        });
+        document.querySelectorAll('.mobile-tab-btn').forEach(btn => {
+          const active = btn.dataset.tab === state.activeTab;
+          btn.classList.toggle('text-emerald-400', active);
+          btn.classList.toggle('text-gray-500', !active);
+        });
+
+        ['focus', 'search', 'board'].forEach(tab => {
+          document.getElementById('view-' + tab).classList.toggle('hidden', state.activeTab !== tab);
+        });
+      }
+
+      function renderFocusView() {
+        const unclassified = getUnclassifiedTracks();
+        document.getElementById('unclassifiedCountPill').textContent = unclassified.length + '曲';
+        document.getElementById('undoActionBtn').disabled = state.undoStack.length === 0;
+
+        const currentTrack = state.tracks.find(t => t.id === state.focusTrackId);
+        const emptyEl = document.getElementById('focusEmptyState');
+        const activeEl = document.getElementById('focusActiveState');
+
+        if (!currentTrack) {
+          emptyEl.classList.remove('hidden');
+          activeEl.classList.add('hidden');
+        } else {
+          emptyEl.classList.add('hidden');
+          activeEl.classList.remove('hidden');
+
+          document.getElementById('focusTrackIndex').textContent = `#${currentTrack.order} / ${state.tracks.length}`;
+          const tierObj = getTierObj(currentTrack.tier);
+          const tierBadge = document.getElementById('focusCurrentTierBadge');
+          if (tierObj) {
+            tierBadge.textContent = 'Tier ' + tierObj.label;
+            tierBadge.className = `px-2 py-0.5 rounded-md font-bold text-[11px] shrink-0 ${tierObj.bg} ${tierObj.text}`;
+          } else {
+            tierBadge.textContent = '未分類';
+            tierBadge.className = 'px-2 py-0.5 rounded-md font-semibold text-[11px] bg-white/10 text-gray-300 shrink-0';
+          }
+
+          document.getElementById('focusQueueModeLabel').textContent = currentTrack.tier ? '再評価中' : `未分類 残り${unclassified.length}曲`;
+          document.getElementById('focusTrackTitle').textContent = currentTrack.title;
+          document.getElementById('focusTrackArtist').textContent = currentTrack.artist || 'アーティスト不明';
+          document.getElementById('focusTrackAlbum').textContent = currentTrack.album || '';
+          document.getElementById('focusTrackYear').textContent = currentTrack.year || '';
+          document.getElementById('focusTrackDuration').textContent = formatDuration(currentTrack.durationMs);
+
+          // Artwork
+          const artImg = document.getElementById('focusArtworkImg');
+          const artFallback = document.getElementById('focusArtworkFallback');
+          if (currentTrack.imageUrl) {
+            artImg.src = currentTrack.imageUrl;
+            artImg.classList.remove('hidden');
+            artFallback.classList.add('hidden');
+          } else {
+            artImg.src = '';
+            artImg.classList.add('hidden');
+            artFallback.classList.remove('hidden');
+          }
+
+          // Spotify Link & Embed
+          document.getElementById('focusSpotifyLink').href = getSpotifyOpenUrl(currentTrack);
+          const trackSpotifyId = extractSpotifyTrackId(currentTrack.uri);
+          const embedBtn = document.getElementById('toggleEmbedBtn');
+          const embedContainer = document.getElementById('focusEmbedContainer');
+          const embedIframe = document.getElementById('focusEmbedIframe');
+
+          if (trackSpotifyId) {
+            embedBtn.classList.remove('hidden');
+            document.getElementById('toggleEmbedLabel').textContent = state.showEmbed ? 'プレイヤーを閉じる' : '埋め込みプレイヤー表示';
+            if (state.showEmbed) {
+              const targetSrc = `https://open.spotify.com/embed/track/${trackSpotifyId}?utm_source=generator&theme=0`;
+              if (embedIframe.src !== targetSrc) {
+                embedIframe.src = targetSrc;
+              }
+              embedContainer.classList.remove('hidden');
+            } else {
+              embedContainer.classList.add('hidden');
+              embedIframe.src = '';
+            }
+          } else {
+            embedBtn.classList.add('hidden');
+            embedContainer.classList.add('hidden');
+            embedIframe.src = '';
+          }
+
+          // Memo
+          const memoInput = document.getElementById('focusMemoInput');
+          if (memoInput.value !== (currentTrack.memo || '')) {
+            memoInput.value = currentTrack.memo || '';
+          }
+
+          // Tier Buttons
+          const btnContainer = document.getElementById('focusTierButtons');
+          btnContainer.innerHTML = TIER_CONFIG.map(t => {
+            const isSelected = currentTrack.tier === t.id;
+            const ring = isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-[#161b22]' : '';
+            return `
+              <button data-assign-tier="${t.id}" class="tier-btn py-3 sm:py-3.5 rounded-xl font-black text-base sm:text-lg flex flex-col items-center justify-center ${t.bg} ${t.text} ${ring}">
+                <span>${t.label}</span>
+                <span class="text-[9px] font-semibold opacity-80 truncate max-w-full px-1 hidden sm:block">${escapeHtml(state.tierDescs[t.id] || '')}</span>
+              </button>
+            `;
+          }).join('');
+        }
+
+        // Queue list
+        const queueList = document.getElementById('focusQueueList');
+        const loadMoreWrap = document.getElementById('focusQueueLoadMoreWrap');
+        if (unclassified.length === 0) {
+          queueList.innerHTML = '<div class="p-5 text-center text-xs text-gray-500">未分類の曲はありません</div>';
+          loadMoreWrap.classList.add('hidden');
+        } else {
+          const slice = unclassified.slice(0, state.focusQueueLimit);
+          queueList.innerHTML = slice.map(t => {
+            const isCurrent = t.id === state.focusTrackId;
+            return `
+              <div data-select-focus="${t.id}" class="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${isCurrent ? 'bg-emerald-500/15' : 'hover:bg-white/5'}">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-mono text-gray-500 shrink-0">#${t.order}</span>
+                    <span class="text-xs sm:text-sm font-semibold ${isCurrent ? 'text-emerald-300' : 'text-gray-100'} truncate">${escapeHtml(t.title)}</span>
+                  </div>
+                  <div class="text-[11px] text-gray-400 truncate pl-7">${escapeHtml(t.artist)}${t.album ? ' — ' + escapeHtml(t.album) : ''}</div>
+                </div>
+                <span class="text-[11px] text-gray-500 shrink-0">${isCurrent ? '表示中' : '選択'}</span>
+              </div>
+            `;
+          }).join('');
+          loadMoreWrap.classList.toggle('hidden', unclassified.length <= state.focusQueueLimit);
+        }
+      }
+
+      function renderFocusSearchDropdown() {
+        const input = document.getElementById('focusQuickSearch');
+        const dropdown = document.getElementById('focusSearchDropdown');
+        const clearBtn = document.getElementById('clearFocusSearchBtn');
+        const q = input.value.trim().toLowerCase();
+
+        clearBtn.classList.toggle('hidden', q.length === 0);
+        if (!q) {
+          dropdown.classList.add('hidden');
+          dropdown.innerHTML = '';
+          return;
+        }
+
+        const tokens = q.split(/\s+/).filter(Boolean);
+        const matches = state.tracks.filter(t => {
+          const hay = `${t.title} ${t.artist} ${t.album} ${t.year} ${t.memo}`.toLowerCase();
+          return tokens.every(tok => hay.includes(tok));
+        }).slice(0, 25);
+
+        if (matches.length === 0) {
+          dropdown.innerHTML = '<div class="p-3.5 text-xs text-gray-400 text-center">一致する曲が見つかりません</div>';
+        } else {
+          dropdown.innerHTML = matches.map(t => {
+            const tierObj = getTierObj(t.tier);
+            const badge = tierObj
+              ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${tierObj.bg} ${tierObj.text}">${tierObj.label}</span>`
+              : `<span class="px-1.5 py-0.5 rounded text-[10px] bg-white/10 text-gray-400">未</span>`;
+            return `
+              <button data-jump-track="${t.id}" class="w-full text-left px-3.5 py-2.5 hover:bg-white/10 flex items-center justify-between gap-2.5 transition-colors">
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-white truncate">${escapeHtml(t.title)}</div>
+                  <div class="text-[11px] text-gray-400 truncate">${escapeHtml(t.artist)}${t.album ? ' • ' + escapeHtml(t.album) : ''}</div>
+                </div>
+                ${badge}
+              </button>
+            `;
+          }).join('');
+        }
+        dropdown.classList.remove('hidden');
+      }
+
+      function getFilteredLibraryTracks() {
+        const q = state.librarySearch.trim().toLowerCase();
+        const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+        let list = state.tracks.filter(t => {
+          if (state.libraryFilter === 'UNCLASSIFIED' && t.tier !== null) return false;
+          if (state.libraryFilter !== 'ALL' && state.libraryFilter !== 'UNCLASSIFIED' && t.tier !== state.libraryFilter) return false;
+          if (tokens.length > 0) {
+            const hay = `${t.title} ${t.artist} ${t.album} ${t.year} ${t.memo}`.toLowerCase();
+            if (!tokens.every(tok => hay.includes(tok))) return false;
+          }
+          return true;
+        });
+
+        const tierRank = { S: 1, A: 2, B: 3, C: 4, D: 5 };
+        list = list.slice().sort((a, b) => {
+          switch (state.librarySort) {
+            case 'title': return a.title.localeCompare(b.title, 'ja');
+            case 'artist': return a.artist.localeCompare(b.artist, 'ja') || a.title.localeCompare(b.title, 'ja');
+            case 'year_desc': return (b.year || '0000').localeCompare(a.year || '0000');
+            case 'year_asc': return (a.year || '9999').localeCompare(b.year || '9999');
+            case 'tier': return (tierRank[a.tier] || 99) - (tierRank[b.tier] || 99) || a.order - b.order;
+            default: return a.order - b.order;
+          }
+        });
+        return list;
+      }
+
+      function renderLibraryView() {
+        // Filter chips with counts
+        const counts = { ALL: state.tracks.length, UNCLASSIFIED: 0, S: 0, A: 0, B: 0, C: 0, D: 0 };
+        state.tracks.forEach(t => {
+          if (!t.tier) counts.UNCLASSIFIED++;
+          else if (counts[t.tier] !== undefined) counts[t.tier]++;
+        });
+
+        const chipDefs = [
+          { id: 'ALL', label: `すべて (${counts.ALL})` },
+          { id: 'UNCLASSIFIED', label: `未分類 (${counts.UNCLASSIFIED})` },
+          ...TIER_CONFIG.map(t => ({ id: t.id, label: `${t.label} (${counts[t.id]})` }))
+        ];
+
+        document.getElementById('libraryFilterChips').innerHTML = chipDefs.map(c => {
+          const active = state.libraryFilter === c.id;
+          return `
+            <button data-lib-filter="${c.id}" class="px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 transition-colors ${active ? 'bg-emerald-500 text-black' : 'bg-white/5 hover:bg-white/10 text-gray-300'}">
+              ${c.label}
+            </button>
+          `;
+        }).join('');
+
+        document.getElementById('clearLibrarySearchBtn').classList.toggle('hidden', state.librarySearch.length === 0);
+
+        const filtered = getFilteredLibraryTracks();
+        document.getElementById('libraryResultCount').textContent = `全 ${state.tracks.length} 曲中 ${filtered.length} 件表示`;
+
+        const listEl = document.getElementById('libraryTrackList');
+        const loadMoreWrap = document.getElementById('libraryLoadMoreWrap');
+
+        if (filtered.length === 0) {
+          listEl.innerHTML = '<div class="p-8 text-center text-xs text-gray-500">条件に一致する曲が見つかりません</div>';
+          loadMoreWrap.classList.add('hidden');
+          return;
+        }
+
+        const slice = filtered.slice(0, state.libraryLimit);
+        listEl.innerHTML = slice.map(t => {
+          const buttonsHtml = TIER_CONFIG.map(tc => {
+            const active = t.tier === tc.id;
+            return `<button data-inline-tier="${tc.id}" data-track-id="${t.id}" class="w-7 h-7 rounded-lg text-[11px] font-bold transition-all ${active ? `${tc.bg} ${tc.text} shadow` : 'bg-white/5 hover:bg-white/15 text-gray-400'}">${tc.label}</button>`;
+          }).join('');
+          const clearBtnHtml = `<button data-inline-tier="" data-track-id="${t.id}" class="w-7 h-7 rounded-lg text-[11px] font-bold transition-all ${!t.tier ? 'bg-white/20 text-white' : 'bg-white/5 hover:bg-white/15 text-gray-500'}" title="未分類">–</button>`;
+
+          return `
+            <div class="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-white/[0.03]">
+              <div data-open-track-modal="${t.id}" class="min-w-0 flex-1 cursor-pointer">
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] font-mono text-gray-500 shrink-0">#${t.order}</span>
+                  <span class="text-xs sm:text-sm font-semibold text-white truncate">${escapeHtml(t.title)}</span>
+                  ${t.year ? `<span class="text-[10px] font-mono text-gray-500 shrink-0">${escapeHtml(t.year)}</span>` : ''}
+                </div>
+                <div class="text-[11px] text-gray-400 truncate pl-7">${escapeHtml(t.artist)}${t.album ? ' • ' + escapeHtml(t.album) : ''}${t.memo ? ' 📝 ' + escapeHtml(t.memo) : ''}</div>
+              </div>
+              <div class="flex items-center justify-between sm:justify-end gap-1 pl-7 sm:pl-0 shrink-0">
+                <a href="${getSpotifyOpenUrl(t)}" target="_blank" rel="noopener noreferrer" class="w-7 h-7 rounded-lg bg-[#1db954]/15 hover:bg-[#1db954]/30 text-[#1db954] flex items-center justify-center mr-1" title="Spotifyで開く">
+                  <i data-lucide="play" class="w-3.5 h-3.5"></i>
+                </a>
+                <div class="flex items-center gap-1">${buttonsHtml}${clearBtnHtml}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        loadMoreWrap.classList.toggle('hidden', filtered.length <= state.libraryLimit);
+        lucide.createIcons();
+      }
+
+      function renderBoardView() {
+        const classifiedCount = state.tracks.filter(t => Boolean(t.tier)).length;
+        document.getElementById('boardSummaryText').textContent = `仕分け済み ${classifiedCount}曲 ／ 未分類 ${state.tracks.length - classifiedCount}曲（各曲タップで編集）`;
+
+        const container = document.getElementById('tierBoardContainer');
+        container.innerHTML = TIER_CONFIG.map(tc => {
+          const items = state.tracks.filter(t => t.tier === tc.id);
+          const chips = items.length === 0
+            ? '<span class="text-xs text-gray-600 italic py-1">まだ曲がありません</span>'
+            : items.map(t => `
+                <button data-open-track-modal="${t.id}" class="text-left px-2.5 py-1.5 rounded-lg bg-[#1f2630] hover:bg-[#2a3340] border border-white/10 transition-colors max-w-full sm:max-w-[260px]">
+                  <div class="text-xs font-semibold text-white truncate">${escapeHtml(t.title)}</div>
+                  <div class="text-[10px] text-gray-400 truncate">${escapeHtml(t.artist)}</div>
+                </button>
+              `).join('');
+
+          return `
+            <div class="bg-[#161b22] border border-white/10 rounded-2xl overflow-hidden flex flex-col sm:flex-row">
+              <div class="${tc.bg} ${tc.text} sm:w-28 px-4 py-2.5 sm:py-4 flex sm:flex-col items-center justify-between sm:justify-center shrink-0 gap-1">
+                <div class="flex sm:flex-col items-baseline sm:items-center gap-2 sm:gap-0.5">
+                  <span class="text-xl sm:text-2xl font-black leading-none">${tc.label}</span>
+                  <span class="text-[11px] font-semibold opacity-80">${escapeHtml(state.tierDescs[tc.id] || '')}</span>
+                </div>
+                <span class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/15">${items.length}曲</span>
+              </div>
+              <div class="p-3 flex flex-wrap items-start gap-2 flex-1 min-h-[64px]">
+                ${chips}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderAll() {
+        ensureValidFocusTrack();
+        renderHeader();
+        if (state.activeTab === 'focus') renderFocusView();
+        if (state.activeTab === 'search') renderLibraryView();
+        if (state.activeTab === 'board') renderBoardView();
+        lucide.createIcons();
+      }
+
+      // ==================== MODALS ====================
+      function openModal(id) {
+        document.getElementById(id).classList.remove('hidden');
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).classList.add('hidden');
+      }
+
+      function openTrackModal(trackId) {
+        const track = state.tracks.find(t => t.id === trackId);
+        if (!track) return;
+        state.modalTrackId = trackId;
+        document.getElementById('modalTrackTitle').textContent = track.title;
+        document.getElementById('modalTrackMeta').textContent = [track.artist, track.album, track.year].filter(Boolean).join(' • ');
+        document.getElementById('modalMemoInput').value = track.memo || '';
+        document.getElementById('modalSpotifyLink').href = getSpotifyOpenUrl(track);
+
+        const btns = TIER_CONFIG.map(tc => {
+          const active = track.tier === tc.id;
+          return `<button data-modal-tier="${tc.id}" class="py-2 rounded-xl text-xs font-black ${active ? `${tc.bg} ${tc.text} ring-2 ring-white` : 'bg-white/10 text-gray-300 hover:bg-white/15'}">${tc.label}</button>`;
+        }).join('') + `<button data-modal-tier="" class="py-2 rounded-xl text-xs font-bold ${!track.tier ? 'bg-white/25 text-white ring-2 ring-white' : 'bg-white/10 text-gray-400 hover:bg-white/15'}">未</button>`;
+        document.getElementById('modalTierButtons').innerHTML = btns;
+
+        openModal('trackModal');
+      }
+
+      function openSettingsModal() {
+        document.getElementById('playlistNameInput').value = state.playlistName;
+        document.getElementById('resetConfirmBox').classList.add('hidden');
+        document.getElementById('tierDescInputs').innerHTML = TIER_CONFIG.map(tc => `
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-lg ${tc.bg} ${tc.text} font-black text-sm flex items-center justify-center shrink-0">${tc.label}</span>
+            <input data-tier-desc="${tc.id}" type="text" value="${escapeHtml(state.tierDescs[tc.id] || '')}" placeholder="補足ラベル" class="flex-1 bg-[#0d1015] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/60" />
+          </div>
+        `).join('');
+        openModal('settingsModal');
+      }
+
+      // ==================== EXPORTS ====================
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function csvEscape(val) {
+        const s = String(val || '');
+        if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+        return s;
+      }
+
+      function exportCSV() {
+        const headers = ['Tier', 'Track Name', 'Artist Name(s)', 'Album Name', 'Release Date', 'Duration (ms)', 'Track URI', 'Album Image URL', 'Memo'];
+        const lines = [headers.map(csvEscape).join(',')];
+        const tierRank = { S: 1, A: 2, B: 3, C: 4, D: 5 };
+        const sorted = state.tracks.slice().sort((a, b) => (tierRank[a.tier] || 99) - (tierRank[b.tier] || 99) || a.order - b.order);
+        sorted.forEach(t => {
+          lines.push([
+            t.tier || '',
+            t.title,
+            t.artist,
+            t.album,
+            t.year,
+            t.durationMs || '',
+            t.uri,
+            t.imageUrl,
+            t.memo
+          ].map(csvEscape).join(','));
+        });
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        downloadBlob(blob, `${state.playlistName || 'tierlist'}_tiers.csv`);
+        showToast('CSVをダウンロードしました');
+      }
+
+      function exportJSON() {
+        const payload = {
+          playlistName: state.playlistName,
+          tierDescs: state.tierDescs,
+          exportedAt: new Date().toISOString(),
+          tracks: state.tracks
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        downloadBlob(blob, `${state.playlistName || 'tierlist'}_backup.json`);
+        showToast('JSONバックアップを保存しました');
+      }
+
+      function copyTierText() {
+        const lines = [`【${state.playlistName} Tierリスト】`];
+        TIER_CONFIG.forEach(tc => {
+          const items = state.tracks.filter(t => t.tier === tc.id);
+          lines.push(`\n■ Tier ${tc.label}${state.tierDescs[tc.id] ? '（' + state.tierDescs[tc.id] + '）' : ''} [${items.length}曲]`);
+          if (items.length === 0) {
+            lines.push('  （なし）');
+          } else {
+            items.forEach(t => {
+              lines.push(`  ・${t.title} / ${t.artist}${t.memo ? ' — ' + t.memo : ''}`);
+            });
+          }
+        });
+        const text = lines.join('\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('テキストをコピーしました')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('テキストをコピーしました');
+        } catch (e) {
+          showToast('コピーに失敗しました');
+        }
+        ta.remove();
+      }
+
+      function exportPNG() {
+        const width = 1200;
+        const pad = 40;
+        const labelW = 140;
+        const contentW = width - pad * 2 - labelW - 24;
+        const chipPadX = 14;
+        const chipH = 52;
+        const chipGap = 10;
+
+        // Measure layout first using a temporary canvas
+        const measureCanvas = document.createElement('canvas');
+        const mctx = measureCanvas.getContext('2d');
+        const rowLayouts = TIER_CONFIG.map(tc => {
+          const items = state.tracks.filter(t => t.tier === tc.id);
+          const chips = [];
+          let cx = 0;
+          let cy = 0;
+          items.forEach(t => {
+            mctx.font = 'bold 16px "Inter", "Hiragino Sans", sans-serif';
+            const titleW = mctx.measureText(t.title).width;
+            mctx.font = '13px "Inter", "Hiragino Sans", sans-serif';
+            const artistW = mctx.measureText(t.artist || '').width;
+            const chipW = Math.min(contentW, Math.max(130, Math.min(340, Math.max(titleW, artistW) + chipPadX * 2)));
+            if (cx > 0 && cx + chipW > contentW) {
+              cx = 0;
+              cy += chipH + chipGap;
+            }
+            chips.push({ track: t, x: cx, y: cy, w: chipW });
+            cx += chipW + chipGap;
+          });
+          const rowH = Math.max(88, (items.length > 0 ? cy + chipH : 40) + 28);
+          return { tier: tc, chips, rowH, count: items.length };
+        });
+
+        const headerH = 92;
+        const footerH = 44;
+        const totalH = pad + headerH + rowLayouts.reduce((s, r) => s + r.rowH + 14, 0) + footerH + pad;
+
+        const dpr = 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = width * dpr;
+        canvas.height = totalH * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        // Background
+        ctx.fillStyle = '#0d1015';
+        ctx.fillRect(0, 0, width, totalH);
+
+        // Title
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 30px "Inter", "Hiragino Sans", sans-serif';
+        ctx.fillText(state.playlistName + ' — Tier List', pad, pad + 34);
+
+        const classified = state.tracks.filter(t => Boolean(t.tier)).length;
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = '15px "Inter", "Hiragino Sans", sans-serif';
+        ctx.fillText(`仕分け済み ${classified} / ${state.tracks.length} 曲  •  Created with TierFlow`, pad, pad + 62);
+
+        function roundRect(x, y, w, h, r) {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.lineTo(x + w - r, y);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+          ctx.lineTo(x + w, y + h - r);
+          ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+          ctx.lineTo(x + r, y + h);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+          ctx.lineTo(x, y + r);
+          ctx.quadraticCurveTo(x, y, x + r, y);
+          ctx.closePath();
+        }
+
+        function truncateText(text, maxW) {
+          if (ctx.measureText(text).width <= maxW) return text;
+          let s = text;
+          while (s.length > 1 && ctx.measureText(s + '…').width > maxW) {
+            s = s.slice(0, -1);
+          }
+          return s + '…';
+        }
+
+        let y = pad + headerH;
+        rowLayouts.forEach(rl => {
+          // Row container
+          ctx.fillStyle = '#161b22';
+          roundRect(pad, y, width - pad * 2, rl.rowH, 14);
+          ctx.fill();
+
+          // Tier label box
+          ctx.fillStyle = rl.tier.color;
+          roundRect(pad, y, labelW, rl.rowH, 14);
+          ctx.fill();
+          ctx.fillRect(pad + labelW - 14, y, 14, rl.rowH);
+
+          ctx.fillStyle = rl.tier.id === 'S' ? '#ffffff' : '#0d1015';
+          ctx.textAlign = 'center';
+          ctx.font = '900 32px "Inter", sans-serif';
+          ctx.fillText(rl.tier.label, pad + labelW / 2, y + rl.rowH / 2 + 4);
+          ctx.font = 'bold 12px "Inter", "Hiragino Sans", sans-serif';
+          ctx.fillText(rl.count + '曲', pad + labelW / 2, y + rl.rowH / 2 + 24);
+          ctx.textAlign = 'left';
+
+          // Chips
+          const baseX = pad + labelW + 14;
+          const baseY = y + 14;
+          if (rl.chips.length === 0) {
+            ctx.fillStyle = '#4b5563';
+            ctx.font = '14px "Inter", "Hiragino Sans", sans-serif';
+            ctx.fillText('—', baseX + 8, y + rl.rowH / 2 + 5);
+          } else {
+            rl.chips.forEach(c => {
+              ctx.fillStyle = '#1f2630';
+              roundRect(baseX + c.x, baseY + c.y, c.w, chipH, 10);
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+              ctx.lineWidth = 1;
+              ctx.stroke();
+
+              const maxTextW = c.w - chipPadX * 2;
+              ctx.fillStyle = '#ffffff';
+              ctx.font = 'bold 15px "Inter", "Hiragino Sans", sans-serif';
+              ctx.fillText(truncateText(c.track.title, maxTextW), baseX + c.x + chipPadX, baseY + c.y + 22);
+
+              ctx.fillStyle = '#9ca3af';
+              ctx.font = '12px "Inter", "Hiragino Sans", sans-serif';
+              ctx.fillText(truncateText(c.track.artist || '', maxTextW), baseX + c.x + chipPadX, baseY + c.y + 41);
+            });
+          }
+
+          y += rl.rowH + 14;
+        });
+
+        canvas.toBlob(blob => {
+          if (blob) {
+            downloadBlob(blob, `${state.playlistName || 'tierlist'}_board.png`);
+            showToast('Tier表のPNG画像を保存しました');
+          }
+        }, 'image/png');
+      }
+
+      // ==================== EVENT BINDING ====================
+      function bindEvents() {
+        // Tabs
+        document.querySelectorAll('[data-tab]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeTab = btn.dataset.tab;
+            renderAll();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+          });
+        });
+
+        // Header & Banner modals
+        document.getElementById('openImportModalBtn').addEventListener('click', () => {
+          document.getElementById('importErrorMsg').classList.add('hidden');
+          openModal('importModal');
+        });
+        document.getElementById('bannerImportBtn').addEventListener('click', () => {
+          document.getElementById('importErrorMsg').classList.add('hidden');
+          openModal('importModal');
+        });
+        document.getElementById('openSettingsModalBtn').addEventListener('click', openSettingsModal);
+
+        // Close modals
+        document.querySelectorAll('[data-close-modal]').forEach(btn => {
+          btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+        });
+        ['importModal', 'trackModal', 'settingsModal'].forEach(id => {
+          document.getElementById(id).addEventListener('click', (e) => {
+            if (e.target.id === id) closeModal(id);
+          });
+        });
+
+        // Focus View controls
+        document.getElementById('focusTierButtons').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-assign-tier]');
+          if (!btn || !state.focusTrackId) return;
+          setTrackTier(state.focusTrackId, btn.dataset.assignTier, true);
+        });
+
+        document.getElementById('focusSkipBtn').addEventListener('click', () => moveFocusBy(1));
+        document.getElementById('focusPrevBtn').addEventListener('click', () => moveFocusBy(-1));
+        document.getElementById('focusNextBtn').addEventListener('click', () => moveFocusBy(1));
+        document.getElementById('focusRandomBtn').addEventListener('click', pickRandomFocus);
+        document.getElementById('undoActionBtn').addEventListener('click', undoLastAction);
+
+        document.getElementById('focusUnclassifyBtn').addEventListener('click', () => {
+          if (!state.focusTrackId) return;
+          setTrackTier(state.focusTrackId, null, false);
+        });
+
+        document.getElementById('toggleEmbedBtn').addEventListener('click', () => {
+          state.showEmbed = !state.showEmbed;
+          renderFocusView();
+        });
+
+        document.getElementById('focusMemoInput').addEventListener('input', (e) => {
+          const track = state.tracks.find(t => t.id === state.focusTrackId);
+          if (track) {
+            track.memo = e.target.value;
+            saveState();
+          }
+        });
+
+        document.getElementById('goToBoardFromEmptyBtn').addEventListener('click', () => {
+          state.activeTab = 'board';
+          renderAll();
+        });
+        document.getElementById('reviewAllFromEmptyBtn').addEventListener('click', () => {
+          state.activeTab = 'search';
+          renderAll();
+        });
+
+        // Focus Queue delegation
+        document.getElementById('focusQueueList').addEventListener('click', (e) => {
+          const row = e.target.closest('[data-select-focus]');
+          if (!row) return;
+          state.focusTrackId = row.dataset.selectFocus;
+          saveState();
+          renderFocusView();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+        document.getElementById('focusQueueLoadMoreBtn').addEventListener('click', () => {
+          state.focusQueueLimit += 50;
+          renderFocusView();
+        });
+
+        // Focus Quick Search
+        const focusSearch = document.getElementById('focusQuickSearch');
+        focusSearch.addEventListener('input', renderFocusSearchDropdown);
+        focusSearch.addEventListener('focus', renderFocusSearchDropdown);
+        document.getElementById('clearFocusSearchBtn').addEventListener('click', () => {
+          focusSearch.value = '';
+          renderFocusSearchDropdown();
+        });
+        document.getElementById('focusSearchDropdown').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-jump-track]');
+          if (!btn) return;
+          state.focusTrackId = btn.dataset.jumpTrack;
+          focusSearch.value = '';
+          renderFocusSearchDropdown();
+          saveState();
+          renderFocusView();
+        });
+        document.addEventListener('click', (e) => {
+          if (!e.target.closest('#focusQuickSearch') && !e.target.closest('#focusSearchDropdown')) {
+            document.getElementById('focusSearchDropdown').classList.add('hidden');
+          }
+        });
+
+        // Library Search & Filter
+        document.getElementById('librarySearchInput').addEventListener('input', (e) => {
+          state.librarySearch = e.target.value;
+          state.libraryLimit = 60;
+          renderLibraryView();
+        });
+        document.getElementById('clearLibrarySearchBtn').addEventListener('click', () => {
+          state.librarySearch = '';
+          document.getElementById('librarySearchInput').value = '';
+          state.libraryLimit = 60;
+          renderLibraryView();
+        });
+        document.getElementById('librarySortSelect').addEventListener('change', (e) => {
+          state.librarySort = e.target.value;
+          renderLibraryView();
+        });
+        document.getElementById('libraryFilterChips').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-lib-filter]');
+          if (!btn) return;
+          state.libraryFilter = btn.dataset.libFilter;
+          state.libraryLimit = 60;
+          renderLibraryView();
+        });
+        document.getElementById('libraryTrackList').addEventListener('click', (e) => {
+          const tierBtn = e.target.closest('[data-inline-tier]');
+          if (tierBtn) {
+            const val = tierBtn.dataset.inlineTier || null;
+            setTrackTier(tierBtn.dataset.trackId, val, false);
+            return;
+          }
+          const openRow = e.target.closest('[data-open-track-modal]');
+          if (openRow) {
+            openTrackModal(openRow.dataset.openTrackModal);
+          }
+        });
+        document.getElementById('libraryLoadMoreBtn').addEventListener('click', () => {
+          state.libraryLimit += 60;
+          renderLibraryView();
+        });
+
+        // Board view delegation & exports
+        document.getElementById('tierBoardContainer').addEventListener('click', (e) => {
+          const chip = e.target.closest('[data-open-track-modal]');
+          if (chip) openTrackModal(chip.dataset.openTrackModal);
+        });
+        document.getElementById('exportPngBtn').addEventListener('click', exportPNG);
+        document.getElementById('exportCsvBtn').addEventListener('click', exportCSV);
+        document.getElementById('copyTextBtn').addEventListener('click', copyTierText);
+
+        // Track Modal actions
+        document.getElementById('modalTierButtons').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-modal-tier]');
+          if (!btn || !state.modalTrackId) return;
+          const val = btn.dataset.modalTier || null;
+          setTrackTier(state.modalTrackId, val, false);
+          openTrackModal(state.modalTrackId);
+        });
+        document.getElementById('modalMemoInput').addEventListener('input', (e) => {
+          const track = state.tracks.find(t => t.id === state.modalTrackId);
+          if (track) {
+            track.memo = e.target.value;
+            saveState();
+          }
+        });
+        document.getElementById('modalJumpFocusBtn').addEventListener('click', () => {
+          if (!state.modalTrackId) return;
+          state.focusTrackId = state.modalTrackId;
+          state.activeTab = 'focus';
+          closeModal('trackModal');
+          renderAll();
+        });
+
+        // Import Modal
+        const dropZone = document.getElementById('csvDropZone');
+        const fileInput = document.getElementById('csvFileInput');
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          dropZone.classList.add('border-emerald-500');
+        });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-emerald-500'));
+        dropZone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('border-emerald-500');
+          if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+            handleFileUpload(e.dataTransfer.files[0]);
+          }
+        });
+        fileInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files[0]) {
+            handleFileUpload(e.target.files[0]);
+            fileInput.value = '';
+          }
+        });
+        document.getElementById('importPasteBtn').addEventListener('click', () => {
+          const raw = document.getElementById('pasteCsvInput').value;
+          const mode = document.querySelector('input[name="importMode"]:checked').value;
+          try {
+            const parsed = parseTracksFromText(raw, '貼り付けプレイリスト');
+            applyImportedData(parsed, mode);
+            document.getElementById('pasteCsvInput').value = '';
+            closeModal('importModal');
+          } catch (err) {
+            const errEl = document.getElementById('importErrorMsg');
+            errEl.textContent = err.message;
+            errEl.classList.remove('hidden');
+          }
+        });
+
+        // Settings Modal
+        document.getElementById('playlistNameInput').addEventListener('input', (e) => {
+          state.playlistName = e.target.value.trim() || 'マイプレイリスト';
+          saveState();
+          renderHeader();
+        });
+        document.getElementById('tierDescInputs').addEventListener('input', (e) => {
+          const input = e.target.closest('[data-tier-desc]');
+          if (!input) return;
+          state.tierDescs[input.dataset.tierDesc] = input.value;
+          saveState();
+          if (state.activeTab === 'focus') renderFocusView();
+          if (state.activeTab === 'board') renderBoardView();
+        });
+        document.getElementById('exportJsonBtn').addEventListener('click', exportJSON);
+        document.getElementById('resetAllTiersBtn').addEventListener('click', () => {
+          document.getElementById('resetConfirmBox').classList.remove('hidden');
+        });
+        document.getElementById('cancelResetBtn').addEventListener('click', () => {
+          document.getElementById('resetConfirmBox').classList.add('hidden');
+        });
+        document.getElementById('confirmResetBtn').addEventListener('click', () => {
+          state.tracks.forEach(t => { t.tier = null; });
+          state.undoStack = [];
+          state.focusTrackId = state.tracks[0] ? state.tracks[0].id : null;
+          saveState();
+          closeModal('settingsModal');
+          renderAll();
+          showToast('全曲を「未分類」に戻しました');
+        });
+
+        // Keyboard shortcuts on desktop/iPad
+        document.addEventListener('keydown', (e) => {
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+          if (!document.getElementById('importModal').classList.contains('hidden')) return;
+          if (!document.getElementById('trackModal').classList.contains('hidden')) return;
+          if (!document.getElementById('settingsModal').classList.contains('hidden')) return;
+
+          if (e.key === '/') {
+            e.preventDefault();
+            const target = state.activeTab === 'search' ? 'librarySearchInput' : 'focusQuickSearch';
+            document.getElementById(target).focus();
+            return;
+          }
+          if (state.activeTab !== 'focus' || !state.focusTrackId) return;
+
+          const keyMap = { '1': 'S', '2': 'A', '3': 'B', '4': 'C', '5': 'D', 's': 'S', 'a': 'A', 'b': 'B', 'c': 'C', 'd': 'D' };
+          const k = e.key.toLowerCase();
+          if (keyMap[k]) {
+            e.preventDefault();
+            setTrackTier(state.focusTrackId, keyMap[k], true);
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            moveFocusBy(1);
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            moveFocusBy(-1);
+          } else if (k === 'z' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+            e.preventDefault();
+            undoLastAction();
+          }
+        });
+      }
+
+      function handleFileUpload(file) {
+        const errEl = document.getElementById('importErrorMsg');
+        errEl.classList.add('hidden');
+        const mode = document.querySelector('input[name="importMode"]:checked').value;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = parseTracksFromText(String(ev.target.result || ''), file.name);
+            applyImportedData(parsed, mode);
+            closeModal('importModal');
+          } catch (err) {
+            errEl.textContent = err.message;
+            errEl.classList.remove('hidden');
+          }
+        };
+        reader.onerror = () => {
+          errEl.textContent = 'ファイルの読み込みに失敗しました。';
+          errEl.classList.remove('hidden');
+        };
+        reader.readAsText(file, 'UTF-8');
+      }
+
+      // ==================== INIT ====================
+      loadState();
+      bindEvents();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
